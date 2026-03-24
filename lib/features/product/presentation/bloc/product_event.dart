@@ -29,3 +29,25 @@ class DeleteProduct extends ProductEvent {
   @override
   List<Object> get props => [id];
 }
+
+class SortProducts extends ProductEvent {
+  final SortOption sortOption;
+  const SortProducts(this.sortOption);
+  @override
+  List<Object> get props => [sortOption];
+}
+
+class AdjustProductStock extends ProductEvent {
+  final String productId;
+  final int adjustmentQuantity;
+  final bool isAddition;
+
+  const AdjustProductStock({
+    required this.productId,
+    required this.adjustmentQuantity,
+    required this.isAddition,
+  });
+
+  @override
+  List<Object> get props => [productId, adjustmentQuantity, isAddition];
+}

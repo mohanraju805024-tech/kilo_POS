@@ -4,13 +4,21 @@ import 'package:go_router/go_router.dart';
 import 'package:vibration/vibration.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
-import '../../../billing/presentation/bloc/billing_bloc.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/widgets/primary_button.dart';
+import '../../../../features/settings/presentation/bloc/app_config_bloc.dart';
+import '../../../../features/settings/presentation/bloc/app_config_event.dart';
+import '../../../../features/settings/presentation/bloc/app_config_state.dart';
+import '../../../billing/presentation/bloc/billing_bloc.dart';
+import '../../../billing/presentation/bloc/billing_mode_cubit.dart';
 import '../../domain/entities/cart_item.dart';
+import '../../../product/domain/entities/product.dart';
+import '../../../product/presentation/bloc/product_bloc.dart';
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+  final Map<String, dynamic>? editModeData;
+
+  const HomePage({super.key, this.editModeData});
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -22,16 +30,207 @@ class _HomePageState extends State<HomePage> {
     returnImage: false,
   );
 
+  // Search functionality
+  bool _isSearchVisible = false;
+  final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
+  List<Product> _filteredProducts = [];
+  OverlayEntry? _searchOverlayEntry;
+
   bool _isCameraOn = true;
   bool _isFlashOn = false;
 
   // Cooldown mapping to prevent rapid firing of the same barcode
   final Map<String, DateTime> _lastScanTimes = {};
 
+  // Zoom control variables
+  double _currentZoom = 1.0;
+  double _minZoom = 1.0;
+  double _maxZoom = 4.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _initializeZoom();
+    _checkEditMode();
+    // Load app config for scanner settings
+    context.read<AppConfigBloc>().add(LoadAppConfigEvent());
+  }
+
+  void _checkEditMode() {
+    // Check if we have edit mode data from navigation
+    if (widget.editModeData != null && widget.editModeData!['editMode'] == true) {
+      final saleId = widget.editModeData!['saleId'] as String?;
+      if (saleId != null) {
+        // Get the billing mode
+        final billingModeStr = widget.editModeData!['billingMode'] as String? ?? 'wholesale';
+        final billingMode = billingModeStr == 'retail' ? BillingMode.retail : BillingMode.wholesale;
+        
+        // Trigger load sale for edit
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          context.read<BillingBloc>().add(LoadSaleForEditEvent(
+            saleId: saleId,
+            customerName: widget.editModeData!['customerName'] as String?,
+            customerPhone: widget.editModeData!['customerPhone'] as String?,
+            isCreditSale: widget.editModeData!['isCreditSale'] as bool? ?? false,
+            customerId: widget.editModeData!['customerId'] as String?,
+            billingMode: billingMode,
+          ));
+        });
+      }
+    }
+  }
+
   @override
   void dispose() {
     _scannerController.dispose();
+    _searchController.dispose();
+    _searchFocusNode.dispose();
+    _removeSearchOverlay();
     super.dispose();
+  }
+
+  void _filterProducts(String query) {
+    if (query.isEmpty) {
+      setState(() {
+        _filteredProducts = [];
+      });
+      _removeSearchOverlay();
+      return;
+    }
+
+    final productState = context.read<ProductBloc>().state;
+    final lowercaseQuery = query.toLowerCase();
+    
+    setState(() {
+      _filteredProducts = productState.products.where((product) {
+        return product.name.toLowerCase().contains(lowercaseQuery) ||
+               product.barcode.toLowerCase().contains(lowercaseQuery);
+      }).take(10).toList();
+    });
+
+    if (_filteredProducts.isNotEmpty) {
+      _showSearchOverlay();
+    } else {
+      _removeSearchOverlay();
+    }
+  }
+
+  void _showSearchOverlay() {
+    _removeSearchOverlay();
+    
+    final overlay = Overlay.of(context);
+    
+    // Position the overlay at the search bar location
+    // When camera is ON, search bar is in scanner section (top area)
+    // When camera is OFF, search bar is in bottom panel
+    double topPosition;
+    if (_isCameraOn) {
+      topPosition = MediaQuery.of(context).padding.top + 70; // Below search bar
+    } else {
+      topPosition = 120; // Near top of bottom panel (below search bar)
+    }
+
+    _searchOverlayEntry = OverlayEntry(
+      builder: (context) => Positioned(
+        left: 16,
+        right: 16,
+        top: topPosition,
+        child: Material(
+          elevation: 12,
+          borderRadius: BorderRadius.circular(12),
+          child: Container(
+            constraints: const BoxConstraints(maxHeight: 250),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.grey[300]!),
+            ),
+            child: ListView.builder(
+              shrinkWrap: true,
+              padding: EdgeInsets.zero,
+              itemCount: _filteredProducts.length,
+              itemBuilder: (context, index) {
+                final product = _filteredProducts[index];
+                return ListTile(
+                  leading: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: Colors.grey[100],
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Icon(Icons.inventory_2, color: Colors.grey),
+                  ),
+                  title: Text(
+                    product.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w500),
+                  ),
+                  subtitle: Text(
+                    '₹${product.price.toStringAsFixed(2)}${product.unit != null ? '/${product.unit}' : ''}',
+                    style: TextStyle(color: Colors.grey[600], fontSize: 12),
+                  ),
+                  trailing: Text(
+                    'Stock: ${product.stock}',
+                    style: TextStyle(
+                      color: product.stock > 0 ? Colors.green : Colors.red,
+                      fontSize: 12,
+                    ),
+                  ),
+                  onTap: () {
+                    _selectProduct(product);
+                  },
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+
+    overlay.insert(_searchOverlayEntry!);
+  }
+
+  void _removeSearchOverlay() {
+    _searchOverlayEntry?.remove();
+    _searchOverlayEntry = null;
+  }
+
+  void _selectProduct(Product product) {
+    context.read<BillingBloc>().add(AddProductToCartEvent(product));
+    _searchController.clear();
+    _searchFocusNode.unfocus();
+    setState(() {
+      _isSearchVisible = false;
+      _filteredProducts = [];
+    });
+    _removeSearchOverlay();
+  }
+
+  Future<void> _initializeZoom() async {
+    setState(() {
+      _minZoom = 1.0;
+      _maxZoom = 4.0;
+      _currentZoom = 1.0;
+    });
+  }
+
+  Future<void> _setZoom(double zoom) async {
+    final clampedZoom = zoom.clamp(_minZoom, _maxZoom);
+    try {
+      // Normalize the zoom value to 0.0-1.0 range for mobile_scanner
+      // 0.0 = minimum zoom, 1.0 = maximum zoom
+      final normalizedZoom = (clampedZoom - _minZoom) / (_maxZoom - _minZoom);
+      final clampedNormalized = normalizedZoom.clamp(0.0, 1.0);
+      await _scannerController.setZoomScale(clampedNormalized);
+      setState(() {
+        _currentZoom = clampedZoom;
+      });
+    } catch (e) {
+      debugPrint('Error setting zoom: $e');
+    }
   }
 
   void _onDetect(BarcodeCapture capture) async {
@@ -69,6 +268,7 @@ class _HomePageState extends State<HomePage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       body: BlocListener<BillingBloc, BillingState>(
         listenWhen: (previous, current) =>
             previous.error != current.error && current.error != null,
@@ -85,18 +285,35 @@ class _HomePageState extends State<HomePage> {
         },
         child: Stack(
           children: [
-            // SCANNER VIEW (TOP 50%)
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              height: MediaQuery.of(context).size.height * 0.4,
-              child: _buildScannerSection(),
-            ),
+            // SCANNER VIEW (TOP 50%) - Only show when camera is ON AND scanner is enabled
+            if (_isCameraOn)
+              BlocBuilder<AppConfigBloc, AppConfigState>(
+                builder: (context, appState) {
+                  if (!appState.scannerEnabled) {
+                    // If scanner is disabled in settings, show message and hide camera
+                    return Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      height: MediaQuery.of(context).size.height * 0.4,
+                      child: _buildScannerDisabledState(),
+                    );
+                  }
+                  return Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: MediaQuery.of(context).size.height * 0.4,
+                    child: _buildScannerSection(),
+                  );
+                },
+              ),
 
-            // BOTTOM PANEL (BOTTOM 50% + OVERLAP)
+            // BOTTOM PANEL - Expands to full screen when camera is OFF
             Positioned(
-              top: (MediaQuery.of(context).size.height * 0.4) - 24, // overlap
+              top: _isCameraOn
+                  ? (MediaQuery.of(context).size.height * 0.4) - 24 // overlap when camera ON
+                  : 0, // Start from top when camera OFF
               left: 0,
               right: 0,
               bottom: 0,
@@ -140,15 +357,6 @@ class _HomePageState extends State<HomePage> {
             right: 16,
             child: Column(
               children: [
-                _buildOverlayButton(
-                  icon: Icons.settings,
-                  onPressed: () async {
-                    _scannerController.stop();
-                    await context.push('/settings');
-                    if (_isCameraOn && mounted) _scannerController.start();
-                  },
-                ),
-                const SizedBox(height: 16),
                 if (_isCameraOn)
                   _buildOverlayButton(
                     icon:
@@ -159,20 +367,14 @@ class _HomePageState extends State<HomePage> {
                     },
                   ),
                 if (_isCameraOn) const SizedBox(height: 16),
-                _buildOverlayButton(
-                  icon: _isCameraOn ? Icons.videocam : Icons.videocam_off,
-                  // color:  Colors.white24 ,
-                  onPressed: () {
-                    setState(() {
-                      _isCameraOn = !_isCameraOn;
-                    });
-                    if (_isCameraOn) {
-                      _scannerController.start();
-                    } else {
-                      _scannerController.stop();
-                    }
-                  },
-                ),
+                if (_isCameraOn)
+                  _buildOverlayButton(
+                    icon: Icons.cameraswitch,
+                    onPressed: () {
+                      _scannerController.switchCamera();
+                    },
+                  ),
+                if (_isCameraOn) const SizedBox(height: 16),
               ],
             ),
           ),
@@ -198,6 +400,180 @@ class _HomePageState extends State<HomePage> {
                 ),
               ),
             ),
+
+          // Right-Side Vertical Zoom Slider
+          if (_isCameraOn)
+            Positioned(
+              right: 16,
+              bottom: 40,
+              height: 200,
+              child: RotatedBox(
+                quarterTurns: 3,
+                child: _buildVerticalZoomSlider(),
+              ),
+            ),
+
+          // Close Button (Top Left) - Returns to Search Bar View
+          if (_isCameraOn)
+            Positioned(
+              top: MediaQuery.of(context).padding.top + 16,
+              left: 16,
+              child: _buildOverlayButton(
+                icon: Icons.close,
+                onPressed: () {
+                  // Close camera and return to search bar view
+                  _removeSearchOverlay();
+                  _searchController.clear();
+                  setState(() {
+                    _isCameraOn = false;
+                    _isSearchVisible = false;
+                    _filteredProducts = [];
+                  });
+                  _scannerController.stop();
+                },
+              ),
+            ),
+
+          // Search Bar Overlay
+          if (_isSearchVisible)
+            Positioned(
+              top: MediaQuery.of(context).padding.top + 60,
+              left: 16,
+              right: 60,
+              child: _buildSearchBar(),
+            ),
+          
+          // Search button - Always visible when camera is ON
+          Positioned(
+            top: MediaQuery.of(context).padding.top + 16,
+            left: 16,
+            child: _buildSearchToggleButton(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSearchToggleButton() {
+    return Container(
+      width: 44,
+      height: 44,
+      decoration: BoxDecoration(
+        color: Colors.black45,
+        shape: BoxShape.circle,
+        border: Border.all(color: Colors.white24),
+      ),
+      child: IconButton(
+        icon: Icon(
+          _isSearchVisible ? Icons.search_off : Icons.search,
+          color: Colors.white,
+        ),
+        onPressed: () {
+          setState(() {
+            _isSearchVisible = !_isSearchVisible;
+          });
+          if (_isSearchVisible) {
+            Future.delayed(const Duration(milliseconds: 100), () {
+              _searchFocusNode.requestFocus();
+            });
+          } else {
+            _removeSearchOverlay();
+            _searchController.clear();
+            _searchFocusNode.unfocus();
+          }
+        },
+      ),
+    );
+  }
+
+  Widget _buildSearchBar() {
+    return SafeArea(
+      child: Material(
+        elevation: 8,
+        borderRadius: BorderRadius.circular(12),
+        child: TextField(
+          controller: _searchController,
+          focusNode: _searchFocusNode,
+          onChanged: (value) {
+            _filterProducts(value);
+          },
+          style: const TextStyle(
+            color: Colors.black87,
+            fontSize: 16,
+          ),
+          decoration: InputDecoration(
+            hintText: 'Search products...',
+            hintStyle: TextStyle(
+              color: Colors.grey[500],
+              fontSize: 16,
+            ),
+            prefixIcon: Icon(
+              Icons.search,
+              color: Colors.grey[600],
+            ),
+            suffixIcon: IconButton(
+              icon: Icon(
+                Icons.close,
+                color: Colors.grey[600],
+              ),
+              onPressed: () {
+                _searchController.clear();
+                setState(() {
+                  _isSearchVisible = false;
+                  _filteredProducts = [];
+                });
+                _searchFocusNode.unfocus();
+                _removeSearchOverlay();
+              },
+            ),
+            fillColor: Colors.white,
+            filled: true,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide.none,
+            ),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 14,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // Vertical Zoom Slider for right-side placement
+  Widget _buildVerticalZoomSlider() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+      decoration: BoxDecoration(
+        color: Colors.black54,
+        borderRadius: BorderRadius.circular(24),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.zoom_in, color: Colors.white, size: 20),
+          Slider(
+            value: _currentZoom,
+            min: _minZoom,
+            max: _maxZoom,
+            activeColor: Colors.green,
+            inactiveColor: Colors.white30,
+            onChanged: (value) {
+              _setZoom(value);
+            },
+          ),
+          const Icon(Icons.zoom_out, color: Colors.white, size: 20),
+          const SizedBox(height: 4),
+          Text(
+            '${_currentZoom.toStringAsFixed(1)}x',
+            style: const TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.bold,
+              fontSize: 12,
+            ),
+          ),
         ],
       ),
     );
@@ -257,6 +633,62 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  // Scanner disabled state - shown when scanner is disabled in settings
+  Widget _buildScannerDisabledState() {
+    return Container(
+      color: const Color(0xFF1E293B), // slate-800
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(
+            width: 64,
+            height: 64,
+            decoration: const BoxDecoration(
+              color: Color(0xFF334155), // slate-700
+              shape: BoxShape.circle,
+            ),
+            alignment: Alignment.center,
+            child: const Icon(Icons.qr_code_scanner, color: Colors.white, size: 32),
+          ),
+          const SizedBox(height: 16),
+          const Text(
+            'Scanner Disabled',
+            style: TextStyle(
+                color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+          ),
+          const SizedBox(height: 8),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 32),
+            child: Text(
+              'The scanner has been disabled in settings. Please enable it to scan barcodes.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.white70, fontSize: 12),
+            ),
+          ),
+          const SizedBox(height: 24),
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.primaryColor,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20)),
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+            ),
+            icon: const Icon(Icons.settings),
+            label: const Text('Open Settings',
+                style: TextStyle(fontWeight: FontWeight.bold)),
+            onPressed: () {
+              // Close camera and navigate to settings
+              setState(() => _isCameraOn = false);
+              _scannerController.stop();
+              context.push('/settings');
+            },
+          )
+        ],
+      ),
+    );
+  }
+
   Widget _buildOverlayButton(
       {required IconData icon, required VoidCallback onPressed, Color? color}) {
     return Container(
@@ -307,6 +739,7 @@ class _HomePageState extends State<HomePage> {
 
   Widget _buildBottomPanel() {
     return Container(
+      clipBehavior: Clip.none,
       decoration: BoxDecoration(
         color: Theme.of(context).scaffoldBackgroundColor,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
@@ -315,61 +748,119 @@ class _HomePageState extends State<HomePage> {
               color: Colors.black26, blurRadius: 15, offset: Offset(0, -5))
         ],
       ),
-      child: Column(
-        children: [
-          // Drag handle indicator
-          Container(
-            width: 48,
-            height: 4,
-            margin: const EdgeInsets.symmetric(vertical: 12),
-            decoration: BoxDecoration(
-              color: Colors.grey.withValues(alpha: 0.3),
-              borderRadius: BorderRadius.circular(2),
-            ),
+      child: SingleChildScrollView(
+        child: Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(context).viewInsets.bottom,
           ),
+          child: Column(
+            children: [
+              // Drag handle indicator
+              Container(
+                width: 48,
+                height: 4,
+                margin: const EdgeInsets.symmetric(vertical: 12),
+                decoration: BoxDecoration(
+                  color: Colors.grey.withValues(alpha: 0.3),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
 
-          // Header
+          // Header with Search Bar, Settings, and Scanner icons
           BlocBuilder<BillingBloc, BillingState>(
             builder: (context, state) {
               final totalItems =
-                  state.cartItems.fold<int>(0, (sum, i) => sum + i.quantity);
-              return Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                  state.cartItems.fold<int>(0, (sum, i) => sum + i.quantity.round());
+              return BlocBuilder<AppConfigBloc, AppConfigState>(
+                builder: (context, appState) {
+                  final bool scannerEnabled = appState.scannerEnabled;
+                  return Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    child: Column(
                       children: [
-                        const Text('Scanned Items',
-                            style: TextStyle(
-                                fontSize: 18, fontWeight: FontWeight.w600)),
-                        Text('$totalItems items total',
-                            style: const TextStyle(
-                                fontSize: 12, color: Colors.grey)),
-                      ],
-                    ),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        const Text('TOTAL PRICE',
-                            style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.grey,
-                                letterSpacing: 1.2)),
-                        Text(
-                          '₹${state.totalAmount.toStringAsFixed(2)}',
-                          style: TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.w900,
-                              color: Theme.of(context).primaryColor),
+                        // Search Bar Row - Always visible when camera is OFF
+                        if (!_isCameraOn)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: _buildSearchBar(),
+                                ),
+                                const SizedBox(width: 8),
+                                // Settings Icon Button
+                                IconButton(
+                                  icon: Icon(
+                                    Icons.settings,
+                                    color: Theme.of(context).primaryColor,
+                                  ),
+                                  tooltip: 'Settings',
+                                  onPressed: () {
+                                    context.push('/settings');
+                                  },
+                                ),
+                                // Scanner Icon Button - Only show if scanner is enabled in settings
+                                if (scannerEnabled)
+                                  IconButton(
+                                    icon: Icon(
+                                      Icons.qr_code_scanner,
+                                      color: Theme.of(context).primaryColor,
+                                    ),
+                                    tooltip: 'Open Scanner',
+                                    onPressed: () {
+                                      _removeSearchOverlay();
+                                      _searchController.clear();
+                                      setState(() {
+                                        _isCameraOn = true;
+                                        _isSearchVisible = false;
+                                        _filteredProducts = [];
+                                      });
+                                      _scannerController.start();
+                                    },
+                                  ),
+                              ],
+                            ),
+                          ),
+                        // Items count and Total Price Row
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('Scanned Items',
+                                    style: TextStyle(
+                                        fontSize: 18, fontWeight: FontWeight.w600)),
+                                Text('$totalItems items total',
+                                    style: const TextStyle(
+                                        fontSize: 12, color: Colors.grey)),
+                              ],
+                            ),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                const Text('TOTAL PRICE',
+                                    style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.bold,
+                                        color: Colors.grey,
+                                        letterSpacing: 1.2)),
+                                Text(
+                                  '₹${state.totalAmount.toStringAsFixed(2)}',
+                                  style: TextStyle(
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.w900,
+                                      color: Theme.of(context).primaryColor),
+                                ),
+                              ],
+                            ),
+                          ],
                         ),
                       ],
                     ),
-                  ],
-                ),
+                  );
+                },
               );
             },
           ),
@@ -401,8 +892,10 @@ class _HomePageState extends State<HomePage> {
           ),
         ],
       ),
-    );
-  }
+    ),
+    ),
+  );
+}
 
   Widget _buildEmptyCart() {
     return Center(
@@ -468,7 +961,9 @@ class _HomePageState extends State<HomePage> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '₹${item.product.price.toStringAsFixed(2)}',
+                  item.product.unit != null && item.product.unit!.isNotEmpty
+                      ? '₹${item.product.price.toStringAsFixed(2)}/${item.product.unit}'
+                      : '₹${item.product.price.toStringAsFixed(2)}',
                   style: TextStyle(
                       fontWeight: FontWeight.bold,
                       fontSize: 14,
@@ -499,11 +994,13 @@ class _HomePageState extends State<HomePage> {
                       }
                     }),
                 SizedBox(
-                  width: 32,
+                  width: 50,
                   child: Text(
-                    '${item.quantity}',
+                    item.product.unit != null && item.product.unit!.isNotEmpty
+                        ? '${item.quantity.toInt()} ${item.product.unit}'
+                        : '${item.quantity.toInt()}',
                     textAlign: TextAlign.center,
-                    style: const TextStyle(fontWeight: FontWeight.bold),
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                   ),
                 ),
                 _circularIconButton(

@@ -33,3 +33,12 @@ class TestPrintEvent extends PrinterEvent {
   @override
   List<Object?> get props => [shopName];
 }
+
+class RenamePrinterEvent extends PrinterEvent {
+  final String newName;
+
+  const RenamePrinterEvent(this.newName);
+
+  @override
+  List<Object?> get props => [newName];
+}

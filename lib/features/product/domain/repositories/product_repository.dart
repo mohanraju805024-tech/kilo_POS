@@ -5,7 +5,9 @@ import '../../domain/entities/product.dart';
 abstract class ProductRepository {
   Future<Either<Failure, List<Product>>> getProducts();
   Future<Either<Failure, Product>> getProductByBarcode(String barcode);
+  Future<Either<Failure, bool>> checkProductNameExists(String name, {String? excludeId});
   Future<Either<Failure, void>> addProduct(Product product);
   Future<Either<Failure, void>> updateProduct(Product product);
   Future<Either<Failure, void>> deleteProduct(String id);
+  Future<Either<Failure, List<Product>>> getLowStockProducts();
 }

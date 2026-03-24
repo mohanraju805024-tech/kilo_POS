@@ -108,7 +108,7 @@ class PrinterHelper {
     required String address1,
     required String address2,
     required String phone,
-    required List<Map<String, dynamic>> items, // Name, Qty, Price, Total
+    required List<Map<String, dynamic>> items, // Name, Qty, Unit, Price, Total
     required double total,
     required String footer,
   }) async {
@@ -161,10 +161,15 @@ class PrinterHelper {
     for (var item in items) {
       String name = item['name'].toString();
       String qty = item['qty'].toString();
+      String? unit = item['unit']?.toString();
       String price = item['price'].toString();
       String totalItem = item['total'].toString();
 
-      String prefix = '${qty}x $name';
+      // Format: "10 Pcs Product Name" or "10x Product Name"
+      String qtyPrefix = (unit != null && unit.isNotEmpty) 
+          ? '$qty $unit' 
+          : '${qty}x';
+      String prefix = '$qtyPrefix $name';
       if (prefix.length > 16) prefix = prefix.substring(0, 16);
 
       String line = prefix.padRight(16) + price.padRight(8) + totalItem;

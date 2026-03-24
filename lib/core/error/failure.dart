@@ -11,3 +11,27 @@ abstract class Failure extends Equatable {
 class CacheFailure extends Failure {
   const CacheFailure(String message) : super(message);
 }
+
+class DatabaseFailure extends Failure {
+  const DatabaseFailure(String message) : super(message);
+}
+
+class FileFailure extends Failure {
+  const FileFailure(String message) : super(message);
+}
+
+class PermissionFailure extends Failure {
+  const PermissionFailure(String message) : super(message);
+}
+
+class ExportFailure extends Failure {
+  const ExportFailure(String message) : super(message);
+}
+
+class ImportFailure extends Failure {
+  const ImportFailure(String message) : super(message);
+}
+
+class ValidationFailure extends Failure {
+  const ValidationFailure(String message) : super(message);
+}

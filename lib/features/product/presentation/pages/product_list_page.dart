@@ -1,10 +1,17 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
+import 'package:printing/printing.dart';
 import '../bloc/product_bloc.dart';
 import '../../domain/entities/product.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/app_validators.dart';
+import '../../../../core/data/pdf_service.dart';
+import '../../../../core/data/hive_database.dart';
+import '../../../../core/service_locator.dart';
+import '../../../settings/domain/repositories/app_config_repository.dart';
+import '../widgets/stock_adjustment_dialog.dart';
 
 class ProductListPage extends StatefulWidget {
   const ProductListPage({super.key});
@@ -91,7 +98,7 @@ class _ProductListPageState extends State<ProductListPage> {
                               AppValidators.required('Please enter a barcode'),
                         ),
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: 8),
                       Container(
                         decoration: BoxDecoration(
                           color: AppTheme.primaryColor.withValues(alpha: 0.05),
@@ -102,6 +109,38 @@ class _ProductListPageState extends State<ProductListPage> {
                               color: AppTheme.primaryColor),
                           onPressed: () => _scanQR(state.products),
                           padding: const EdgeInsets.all(15),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        decoration: BoxDecoration(
+                          color: Colors.orange.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: PopupMenuButton<SortOption>(
+                          icon: const Icon(Icons.sort, color: Colors.orange),
+                          tooltip: 'Sort products',
+                          onSelected: (sortOption) {
+                            context.read<ProductBloc>().add(SortProducts(sortOption));
+                          },
+                          itemBuilder: (context) => [
+                            const PopupMenuItem(
+                              value: SortOption.nameAsc,
+                              child: Text('Name (A-Z)'),
+                            ),
+                            const PopupMenuItem(
+                              value: SortOption.nameDesc,
+                              child: Text('Name (Z-A)'),
+                            ),
+                            const PopupMenuItem(
+                              value: SortOption.barcodeAsc,
+                              child: Text('Barcode (Asc)'),
+                            ),
+                            const PopupMenuItem(
+                              value: SortOption.barcodeDesc,
+                              child: Text('Barcode (Desc)'),
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -178,9 +217,8 @@ class _ProductListPageState extends State<ProductListPage> {
                               offset: Offset(0, 2))
                         ],
                       ),
-                      padding: const EdgeInsets.all(16),
+                      padding: const EdgeInsets.all(12),
                       child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Expanded(
                             child: Column(
@@ -190,21 +228,109 @@ class _ProductListPageState extends State<ProductListPage> {
                                   product.name,
                                   style: const TextStyle(
                                       fontWeight: FontWeight.w600,
-                                      fontSize: 16),
+                                      fontSize: 15),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                 ),
                                 const SizedBox(height: 4),
-                                Text(
-                                  '₹${product.price.toStringAsFixed(2)}',
-                                  style: TextStyle(
-                                      fontWeight: FontWeight.w500,
-                                      color: Colors.grey[600]),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 4,
+                                  children: [
+                                    _buildInfoChip(
+                                        'Barcode', product.barcode),
+                                    _buildInfoChip(
+                                        'MRP', '₹${product.mrp.toStringAsFixed(2)}'),
+                                    _buildInfoChip('Purchase',
+                                        '₹${product.price.toStringAsFixed(2)}'),
+                                    _buildInfoChip(
+                                        'Qty', '${product.stock}',
+                                        isStock: true,
+                                        stockValue: product.stock),
+                                  ],
                                 ),
                               ],
                             ),
                           ),
-                          Row(
+                          Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
+                              Container(
+                                decoration: BoxDecoration(
+                                  color: Colors.orange.withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: IconButton(
+                                  icon: const Icon(Icons.balance_rounded,
+                                      color: Colors.orange, size: 20),
+                                  constraints: const BoxConstraints(),
+                                  padding: const EdgeInsets.all(8),
+                                  tooltip: 'Adjust Stock',
+                                  onPressed: () =>
+                                      _showStockAdjustment(context, product),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              if (HiveDatabase.settingsBox.get('showPurchaseInfo', defaultValue: true) as bool)
+                              Container(
+                                decoration: BoxDecoration(
+                                  color: Colors.blue.withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: IconButton(
+                                  icon: const Icon(Icons.history_rounded,
+                                      color: Colors.blue, size: 20),
+                                  constraints: const BoxConstraints(),
+                                  padding: const EdgeInsets.all(8),
+                                  tooltip: 'View Purchase History',
+                                  onPressed: () {
+                                    // Navigate to detailed purchase history with product name
+                                    context.push(
+                                      '/settings/purchases/detailed-history',
+                                      extra: product.name,
+                                    );
+                                  },
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              if (HiveDatabase.settingsBox.get('showPrintLabel', defaultValue: true) as bool)
+                              Container(
+                                decoration: BoxDecoration(
+                                  color: Colors.purple.withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: IconButton(
+                                  icon: const Icon(Icons.qr_code,
+                                      color: Colors.purple, size: 20),
+                                  constraints: const BoxConstraints(),
+                                  padding: const EdgeInsets.all(8),
+                                  tooltip: 'Print Sticker',
+                                  onPressed: () => _printSticker(context, product),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              if (HiveDatabase.settingsBox.get('showSalesInfo', defaultValue: true) as bool)
+                              Container(
+                                decoration: BoxDecoration(
+                                  color: Colors.teal.withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: IconButton(
+                                  icon: const Icon(Icons.analytics,
+                                      color: Colors.teal, size: 20),
+                                  constraints: const BoxConstraints(),
+                                  padding: const EdgeInsets.all(8),
+                                  tooltip: 'View Sales Info',
+                                  onPressed: () {
+                                    // Navigate to product analytics filtered by this product
+                                    context.push(
+                                      '/settings/product-analytics',
+                                      extra: product.name,
+                                    );
+                                  },
+                                ),
+                              ),
+                              const SizedBox(height: 8),
                               Container(
                                 decoration: BoxDecoration(
                                   color: AppTheme.primaryColor
@@ -222,7 +348,7 @@ class _ProductListPageState extends State<ProductListPage> {
                                   },
                                 ),
                               ),
-                              const SizedBox(width: 8),
+                              const SizedBox(height: 8),
                               Container(
                                 decoration: BoxDecoration(
                                   color: Colors.red.withValues(alpha: 0.1),
@@ -281,6 +407,156 @@ class _ProductListPageState extends State<ProductListPage> {
           ],
         );
       },
+    );
+  }
+
+  void _showStockAdjustment(BuildContext context, Product product) {
+    showStockAdjustmentDialog(
+      context: context,
+      product: product,
+      onConfirm: (quantity, isAddition) {
+        context.read<ProductBloc>().add(AdjustProductStock(
+              productId: product.id,
+              adjustmentQuantity: quantity,
+              isAddition: isAddition,
+            ));
+      },
+    );
+  }
+
+  void _printSticker(BuildContext context, Product product) async {
+    // Show loading indicator
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (loadingCtx) => const Center(
+        child: CircularProgressIndicator(),
+      ),
+    );
+
+    // Get default label format from settings box (bypasses dialog)
+    final settingsBox = HiveDatabase.settingsBox;
+    final String? savedLabelFormat = settingsBox.get('defaultLabelFormat') as String?;
+    
+    // Get default barcode layout from settings for width/height
+    final appConfigRepo = sl<AppConfigRepository>();
+    final defaultLayoutResult = await appConfigRepo.getDefaultBarcodeLayout();
+    
+    int stickerWidth = 50;
+    int stickerHeight = 25;
+    String stickerLayoutTemplate = 'single';
+    
+    defaultLayoutResult.fold(
+      (failure) {
+        // Use defaults if can't get layout
+      },
+      (layout) {
+        if (layout != null) {
+          stickerWidth = layout.stickerWidth;
+          stickerHeight = layout.stickerHeight;
+          // Use saved preference if available, otherwise use layout's template
+          stickerLayoutTemplate = savedLabelFormat ?? layout.stickerLayoutTemplate;
+        }
+      },
+    );
+
+    // Generate the product sticker PDF
+    final result = await PdfService.generateProductStickerPdf(
+      product: product,
+      stickerWidth: stickerWidth,
+      stickerHeight: stickerHeight,
+      stickerLayoutTemplate: stickerLayoutTemplate,
+    );
+
+    // Dismiss loading indicator
+    Navigator.of(context).pop();
+
+    result.fold(
+      (failure) {
+        // Show error
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(failure.message),
+            backgroundColor: Colors.red,
+          ),
+        );
+      },
+      (pdfBytes) {
+        // Show PDF preview and print
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (ctx) => Scaffold(
+              appBar: AppBar(
+                title: Text('Sticker: ${product.name}'),
+                backgroundColor: Colors.transparent,
+                elevation: 0,
+                leading: IconButton(
+                  icon: const Icon(Icons.close),
+                  onPressed: () => Navigator.of(ctx).pop(),
+                ),
+              ),
+              body: PdfPreview(
+                build: (format) async => Uint8List.fromList(pdfBytes),
+                canChangePageFormat: false,
+                canChangeOrientation: false,
+                canDebug: false,
+                allowPrinting: true,
+                allowSharing: true,
+                pdfFileName: 'sticker_${product.barcode}.pdf',
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildInfoChip(String label, String value, {bool isStock = false, int stockValue = 0}) {
+    Color bgColor;
+    Color textColor;
+    
+    if (isStock) {
+      if (stockValue <= 0) {
+        bgColor = Colors.red.withValues(alpha: 0.1);
+        textColor = Colors.red;
+      } else if (stockValue <= 5) {
+        bgColor = Colors.orange.withValues(alpha: 0.1);
+        textColor = Colors.orange;
+      } else {
+        bgColor = Colors.green.withValues(alpha: 0.1);
+        textColor = Colors.green;
+      }
+    } else {
+      bgColor = Colors.grey.withValues(alpha: 0.1);
+      textColor = Colors.grey[700]!;
+    }
+    
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '$label: ',
+            style: TextStyle(
+              fontSize: 11,
+              color: Colors.grey[600],
+            ),
+          ),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: textColor,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

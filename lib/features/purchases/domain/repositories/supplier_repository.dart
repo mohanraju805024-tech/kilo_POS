@@ -1,0 +1,12 @@
+import 'package:fpdart/fpdart.dart';
+import '../../../../core/error/failure.dart';
+import '../entities/supplier.dart';
+
+abstract class SupplierRepository {
+  Future<Either<Failure, List<Supplier>>> getSuppliers();
+  Future<Either<Failure, Supplier>> getSupplierById(String id);
+  Future<Either<Failure, void>> addSupplier(Supplier supplier);
+  Future<Either<Failure, void>> updateSupplier(Supplier supplier);
+  Future<Either<Failure, void>> deleteSupplier(String id);
+  Future<Either<Failure, void>> updateCreditBalance(String supplierId, double amount);
+}

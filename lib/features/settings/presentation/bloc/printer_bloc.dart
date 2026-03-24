@@ -13,6 +13,7 @@ class PrinterBloc extends Bloc<PrinterEvent, PrinterState> {
     on<ConnectPrinterEvent>(_onConnect);
     on<DisconnectPrinterEvent>(_onDisconnect);
     on<TestPrintEvent>(_onTestPrint);
+    on<RenamePrinterEvent>(_onRename);
   }
 
   void _onInit(InitPrinterEvent event, Emitter<PrinterState> emit) {
@@ -122,5 +123,14 @@ class PrinterBloc extends Bloc<PrinterEvent, PrinterState> {
     emit(state.copyWith(status: PrinterStatus.testPrinting));
     await repository.testPrint(event.shopName);
     emit(state.copyWith(status: PrinterStatus.scanSuccess));
+  }
+
+  Future<void> _onRename(
+      RenamePrinterEvent event, Emitter<PrinterState> emit) async {
+    await repository.savePrinterData(
+      state.connectedMac ?? '',
+      event.newName,
+    );
+    emit(state.copyWith(connectedName: event.newName));
   }
 }

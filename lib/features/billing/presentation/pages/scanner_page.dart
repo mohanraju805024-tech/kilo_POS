@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:go_router/go_router.dart';
@@ -14,13 +15,44 @@ class _ScannerPageState extends State<ScannerPage> {
   final MobileScannerController controller = MobileScannerController(
     detectionSpeed: DetectionSpeed.noDuplicates,
     returnImage: false,
+    facing: CameraFacing.back,
   );
   bool _isScanned = false;
+  
+  // Zoom control variables
+  double _currentZoom = 1.0;
+  double _minZoom = 1.0;
+  double _maxZoom = 4.0;
+  double _baseZoom = 1.0;
 
   @override
   void dispose() {
     controller.dispose();
     super.dispose();
+  }
+
+  Future<void> _initializeZoom() async {
+    setState(() {
+      _minZoom = 1.0;
+      _maxZoom = 4.0;
+      _currentZoom = 1.0;
+    });
+  }
+
+  Future<void> _setZoom(double zoom) async {
+    final clampedZoom = zoom.clamp(_minZoom, _maxZoom);
+    try {
+      // Normalize the zoom value to 0.0-1.0 range for mobile_scanner
+      // 0.0 = minimum zoom, 1.0 = maximum zoom
+      final normalizedZoom = (clampedZoom - _minZoom) / (_maxZoom - _minZoom);
+      final clampedNormalized = normalizedZoom.clamp(0.0, 1.0);
+      await controller.setZoomScale(clampedNormalized);
+      setState(() {
+        _currentZoom = clampedZoom;
+      });
+    } catch (e) {
+      debugPrint('Error setting zoom: $e');
+    }
   }
 
   void _onDetect(BarcodeCapture capture) async {
@@ -57,10 +89,20 @@ class _ScannerPageState extends State<ScannerPage> {
               style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18))),
       body: Stack(
         children: [
-          MobileScanner(
-            controller: controller,
-            onDetect: _onDetect,
-            // Removed overlay property
+          GestureDetector(
+            onScaleStart: (details) {
+              _baseZoom = _currentZoom;
+            },
+            onScaleUpdate: (details) {
+              if (details.scale != 1.0) {
+                final newZoom = _baseZoom * details.scale;
+                _setZoom(newZoom);
+              }
+            },
+            child: MobileScanner(
+              controller: controller,
+              onDetect: _onDetect,
+            ),
           ),
           // Simple border overlay manually
           Container(
@@ -100,14 +142,45 @@ class _ScannerPageState extends State<ScannerPage> {
               ),
             ),
           ),
-          const Positioned(
+          // Left-side vertical zoom slider
+          Positioned(
+            left: 16,
+            bottom: 120,
+            child: Container(
+              height: 250,
+              width: 50,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 16),
+              decoration: BoxDecoration(
+                color: Colors.black54,
+                borderRadius: BorderRadius.circular(24),
+              ),
+              child: RotatedBox(
+                quarterTurns: 3,
+                child: Slider(
+                  value: _currentZoom,
+                  min: _minZoom,
+                  max: _maxZoom,
+                  activeColor: Colors.green,
+                  inactiveColor: Colors.white30,
+                  onChanged: (value) {
+                    _setZoom(value);
+                  },
+                ),
+              ),
+            ),
+          ),
+          Positioned(
             bottom: 40,
-            left: 0,
-            right: 0,
-            child: Text(
-              'Align barcode within frame',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.white, fontSize: 16),
+            left: 16,
+            right: 16,
+            child: Column(
+              children: [
+                const Text(
+                  'Align barcode within frame',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white, fontSize: 16),
+                ),
+              ],
             ),
           ),
         ],
